@@ -1,6 +1,6 @@
 # GitKeep CLI
 
-GitKeep 0.1.0 is the first terminal-only client milestone. It works offline
+GitKeep 0.2.0 is the first terminal-only client milestone. It works offline
 and provides a persistent local cryptographic identity. There is no GUI,
 server connection, Git push/pull, or repository encryption yet.
 
@@ -43,6 +43,8 @@ No administrator installation is required.
 - `gitkeep key fingerprint` — display the public key fingerprint.
 - `gitkeep key public` — print the public key, never the private key.
 - `gitkeep key verify` — validate the encrypted identity.
+- `gitkeep files` — unlock and list recorded download paths.
+- `gitkeep reset` — forgotten-passphrase reset, after typing an exact confirmation; permanently removes managed downloads and the old key.
 - `gitkeep push`, `gitkeep pull` — return a nonzero status; no transfers.
 - `gitkeep --help`, `gitkeep --version` — no key or filesystem changes.
 
@@ -71,6 +73,24 @@ versions. RSA is not intended to encrypt arbitrary repository data directly.
 There is no repository encryption protocol, server, account recovery,
 hardware-backed key store, or compliance certification in this release.
 Do not use this early prototype for sensitive production data.
+
+## Encrypted download index and reset
+
+GitKeep creates `downloads.gki` in its local identity directory. This file
+contains the download path list, authenticated and encrypted with a fresh
+AES-256-GCM key wrapped to the local RSA-4096 identity using RSA-OAEP-SHA256.
+The paths are not stored in plaintext in the index. It is empty until future
+download support records files in GitKeep's dedicated `downloads/` directory.
+
+If you forget your passphrase, run `gitkeep reset` and type
+`RESET GITKEEP` only after reading the warning. Reset does not require the
+old passphrase: it deletes the exact enumerated contents of GitKeep's managed
+downloads folder, the encrypted index and identity. It will not follow
+symlinks or junctions, or delete unrelated files. The next launch creates
+a new identity. Reset is not secure erasure of storage media, and files
+copied elsewhere are not removed. There is no key recovery or repository
+encryption protocol yet. Downloaded file content itself is not encrypted
+by this index.
 
 ## Development tests
 

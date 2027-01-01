@@ -9,3 +9,7 @@ identity/
 identity.key
 *.pem
 *.key
+
+downloads.gki
+*.lock
+out/

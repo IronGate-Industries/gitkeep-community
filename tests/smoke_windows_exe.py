@@ -14,8 +14,8 @@ from winpty import PtyProcess
 PASSPHRASE = "synthetic-ci-fixture-passphrase-not-a-real-key"
 
 
-def run_interactive(exe, env, first):
-    proc = PtyProcess.spawn([str(exe)], env=env, dimensions=(30, 150))
+def run_dialog(exe, env, args, exchanges, code=0):
+    proc = PtyProcess.spawn([str(exe), *args], env=env, dimensions=(30, 150))
     output = queue.Queue()
 
     def read():
@@ -31,7 +31,7 @@ def run_interactive(exe, env, first):
 
     threading.Thread(target=read, daemon=True).start()
     transcript = ""
-    prompts = ["Choose a strong passphrase", "Confirm passphrase"] if first else ["GitKeep passphrase:"]
+    prompts = list(exchanges)
     deadline = time.monotonic() + 120
     try:
         while True:
@@ -44,18 +44,24 @@ def run_interactive(exe, env, first):
             if isinstance(chunk, Exception):
                 raise chunk
             transcript += chunk
-            if prompts and prompts[0] in transcript:
-                prompts.pop(0)
-                proc.write(PASSPHRASE + "\r")
-        assert not prompts, "Expected password prompts were missing"
-        assert proc.wait() == 0, "Executable returned an error"
+            if prompts and prompts[0][0] in transcript:
+                _, reply = prompts.pop(0)
+                proc.write(reply + "\r")
+        assert not prompts, "Expected prompts were missing"
+        assert proc.wait() == code, "Executable returned an unexpected exit code"
         assert PASSPHRASE not in transcript, "Password was echoed"
-        assert ("Identity: created" if first else "Identity: loaded") in transcript
-        fingerprint = re.search(r"Fingerprint: (SHA256:[A-Za-z0-9+/]+)", transcript)
-        assert fingerprint, "Fingerprint missing"
-        return fingerprint.group(1)
+        return transcript
     finally:
         proc.close(force=True)
+
+
+def run_interactive(exe, env, first):
+    exchanges = [("Choose a strong passphrase", PASSPHRASE), ("Confirm passphrase", PASSPHRASE)] if first else [("GitKeep passphrase:", PASSPHRASE)]
+    transcript = run_dialog(exe, env, [], exchanges)
+    assert ("Identity: created" if first else "Identity: loaded") in transcript
+    fingerprint = re.search(r"Fingerprint: (SHA256:[A-Za-z0-9+/]+)", transcript)
+    assert fingerprint, "Fingerprint missing"
+    return fingerprint.group(1)
 
 
 def main():
@@ -72,7 +78,23 @@ def main():
         assert saved.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
         assert first == run_interactive(exe, env, False), "Key changed across launches"
         assert key.read_bytes() == saved, "Key file was replaced"
-    print("Windows executable passed console startup, persistent local identity and disabled transfers.")
+        index = key.parent / "downloads.gki"
+        encrypted = index.read_bytes()
+        assert encrypted.startswith(b"GITKEEP-INDEX\x01")
+        assert b'"files"' not in encrypted
+        assert "No downloads recorded" in run_dialog(exe, env, ["files"], [("GitKeep passphrase:", PASSPHRASE)])
+        download = key.parent / "downloads" / "project" / "fixture.txt"
+        download.parent.mkdir()
+        download.write_text("managed fixture")
+        outside = Path(tmp) / "unrelated.txt"
+        outside.write_text("preserve")
+        run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "no")], code=1)
+        assert key.exists() and download.exists() and index.exists()
+        result = run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "RESET GITKEEP")])
+        assert "reset completed" in result
+        assert not key.parent.exists() and outside.read_text() == "preserve"
+        assert first != run_interactive(exe, env, True), "Reset did not generate a new identity"
+    print("Windows executable passed identity persistence, encrypted index, confirmed reset, and disabled transfers.")
 
 
 if __name__ == "__main__":

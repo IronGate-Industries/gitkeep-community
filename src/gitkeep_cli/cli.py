@@ -9,7 +9,7 @@ import warnings
 
 from cryptography.exceptions import UnsupportedAlgorithm
 
-from . import __version__, identity
+from . import __version__, identity, vault
 
 
 def _passphrase(prompt: str) -> bytes:
@@ -36,6 +36,8 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
     sub.add_parser("init", help="Create or unlock the persistent local identity.")
     sub.add_parser("status", help="Show current identity and its fingerprint.")
+    sub.add_parser("files", help="Unlock and list the encrypted download index.")
+    sub.add_parser("reset", help="Forget the local identity and delete managed downloads after confirmation.")
     key = sub.add_parser("key", help="Inspect the local identity; never prints private material.")
     keysub = key.add_subparsers(dest="key_command", required=True)
     keysub.add_parser("fingerprint", help="Print the public key's SHA-256 fingerprint.")
@@ -55,33 +57,59 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     directory = identity.data_dir()
     try:
-        if identity.exists(directory):
-            key = identity.load(directory, _passphrase("GitKeep passphrase: "))
-            created = False
-        else:
-            if identity.inspect_directory(directory):
-                raise identity.IdentityError("Identity directory exists but key is missing. Restore it from your backup; not generating a replacement.")
-            print("First launch: creating your local RSA-4096 identity.", file=sys.stderr)
-            password = _passphrase("Choose a strong passphrase (at least 12 characters): ")
-            if len(password.decode("utf-8")) < 12:
-                raise identity.IdentityError("Use a strong passphrase of at least 12 characters.")
-            if password != _passphrase("Confirm passphrase: "):
-                raise identity.IdentityError("Passphrases did not match; no key was created.")
-            key, created = identity.create(directory, password)
-        if command == "key":
-            if args.key_command == "public":
-                print(identity.public_key(key))
-            elif args.key_command == "fingerprint":
-                print(identity.fingerprint(key))
+        with vault.state_lock(directory):
+            if command == "reset":
+                plan = vault.plan_reset(directory)
+                if plan is None:
+                    print("No GitKeep identity or downloads to reset.")
+                    return 0
+                if not sys.stdin.isatty():
+                    raise identity.IdentityError("Reset requires an interactive terminal.")
+                print("RESET: permanently remove your local identity, encrypted index and all managed downloads.")
+                print("Managed directory:", directory / vault.DOWNLOADS_NAME)
+                print("Download files to remove:", len(plan.files))
+                print("Files outside GitKeep's managed directory will not be removed.")
+                if input("Type RESET GITKEEP to confirm: ") != "RESET GITKEEP":
+                    print("Reset cancelled; no GitKeep files were removed.")
+                    return 1
+                vault.apply_reset(plan)
+                print("GitKeep reset completed. Run gitkeep again to create a new identity.")
+                return 0
+            if identity.exists(directory):
+                key = identity.load(directory, _passphrase("GitKeep passphrase: "))
+                created = False
             else:
-                print("Identity verified:", identity.fingerprint(key))
-        else:
-            print(f"GitKeep {__version__}")
-            print("Identity:", "created" if created else "loaded")
-            print("Key type: RSA-4096 (encrypted locally)")
-            print("Fingerprint:", identity.fingerprint(key))
-            print("Storage:", directory)
-            print("Push/pull: not implemented")
+                if identity.inspect_directory(directory):
+                    raise identity.IdentityError("Identity directory exists but key is missing. Restore it from your backup; not generating a replacement.")
+                print("First launch: creating your local RSA-4096 identity.", file=sys.stderr)
+                password = _passphrase("Choose a strong passphrase (at least 12 characters): ")
+                if len(password.decode("utf-8")) < 12:
+                    raise identity.IdentityError("Use a strong passphrase of at least 12 characters.")
+                if password != _passphrase("Confirm passphrase: "):
+                    raise identity.IdentityError("Passphrases did not match; no key was created.")
+                key, created = identity.create(directory, password)
+            entries = vault.open_or_create(directory, key)
+            if command == "files":
+                if entries:
+                    for path in entries:
+                        print(path)
+                else:
+                    print("No downloads recorded.")
+            elif command == "key":
+                if args.key_command == "public":
+                    print(identity.public_key(key))
+                elif args.key_command == "fingerprint":
+                    print(identity.fingerprint(key))
+                else:
+                    print("Identity verified:", identity.fingerprint(key))
+            else:
+                print(f"GitKeep {__version__}")
+                print("Identity:", "created" if created else "loaded")
+                print("Key type: RSA-4096 (encrypted locally)")
+                print("Fingerprint:", identity.fingerprint(key))
+                print("Storage:", directory)
+                print("Downloads recorded:", len(entries))
+                print("Push/pull: not implemented")
         return 0
     except (identity.IdentityError, OSError, ValueError, UnsupportedAlgorithm) as exc:
         print(f"gitkeep: {exc}", file=sys.stderr)
