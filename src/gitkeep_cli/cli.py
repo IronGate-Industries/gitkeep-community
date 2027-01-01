@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
 import sys
 import warnings
 
 from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from . import __version__, identity, vault
 
@@ -49,7 +53,39 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+@dataclass
+class Session:
+    """Only an unlocked key in process memory; never persists the passphrase."""
+    key: rsa.RSAPrivateKey | None = None
+    directory: Path | None = None
+    digest: bytes | None = None
+
+    def clear(self) -> None:
+        self.key = None
+        self.directory = None
+        self.digest = None
+
+    def cached(self, directory: Path):
+        if self.key is None or self.directory != directory:
+            self.clear()
+            return None
+        try:
+            digest = hashlib.sha256(identity._read_key(directory)).digest()
+        except (identity.IdentityError, OSError):
+            self.clear()
+            return None
+        if digest != self.digest:
+            self.clear()
+            return None
+        return self.key
+
+    def remember(self, directory: Path, key: rsa.RSAPrivateKey) -> None:
+        self.digest = hashlib.sha256(identity._read_key(directory)).digest()
+        self.directory = directory
+        self.key = key
+
+
+def main(argv: list[str] | None = None, *, session: Session | None = None) -> int:
     args = parser().parse_args(argv)
     command = args.command or "status"
     if command in ("push", "pull"):
@@ -73,9 +109,15 @@ def main(argv: list[str] | None = None) -> int:
                     print("Reset cancelled; no GitKeep files were removed.")
                     return 1
                 vault.apply_reset(plan)
+                if session is not None:
+                    session.clear()
                 print("GitKeep reset completed. Run gitkeep again to create a new identity.")
                 return 0
-            if identity.exists(directory):
+            cached_key = session.cached(directory) if session is not None else None
+            if cached_key is not None:
+                key = cached_key
+                created = False
+            elif identity.exists(directory):
                 key = identity.load(directory, _passphrase("GitKeep passphrase: "))
                 created = False
             else:
@@ -89,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
                     raise identity.IdentityError("Passphrases did not match; no key was created.")
                 key, created = identity.create(directory, password)
             entries = vault.open_or_create(directory, key)
+            if session is not None:
+                session.remember(directory, key)
             if command == "files":
                 if entries:
                     for path in entries:

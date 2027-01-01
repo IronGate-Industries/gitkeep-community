@@ -31,6 +31,7 @@ def run_dialog(exe, env, args, exchanges, code=0):
 
     threading.Thread(target=read, daemon=True).start()
     transcript = ""
+    search_offset = 0
     prompts = list(exchanges)
     deadline = time.monotonic() + 120
     try:
@@ -44,9 +45,12 @@ def run_dialog(exe, env, args, exchanges, code=0):
             if isinstance(chunk, Exception):
                 raise chunk
             transcript += chunk
-            if prompts and prompts[0][0] in transcript:
-                _, reply = prompts.pop(0)
-                proc.write(reply + "\r")
+            if prompts:
+                position = transcript.find(prompts[0][0], search_offset)
+                if position >= 0:
+                    prompt, reply = prompts.pop(0)
+                    search_offset = position + len(prompt)
+                    proc.write(reply + "\r")
         assert not prompts, "Expected prompts were missing"
         assert proc.wait() == code, "Executable returned an unexpected exit code"
         assert PASSPHRASE not in transcript, "Password was echoed"
@@ -57,7 +61,9 @@ def run_dialog(exe, env, args, exchanges, code=0):
 
 def run_interactive(exe, env, first):
     exchanges = [("Choose a strong passphrase", PASSPHRASE), ("Confirm passphrase", PASSPHRASE)] if first else [("GitKeep passphrase:", PASSPHRASE)]
-    transcript = run_dialog(exe, env, [], exchanges)
+    if first:
+        exchanges.append(("gitkeep> ", "exit"))
+    transcript = run_dialog(exe, env, [] if first else ["status"], exchanges)
     assert ("Identity: created" if first else "Identity: loaded") in transcript
     fingerprint = re.search(r"Fingerprint: (SHA256:[A-Za-z0-9+/]+)", transcript)
     assert fingerprint, "Fingerprint missing"
@@ -94,7 +100,20 @@ def main():
         assert "reset completed" in result
         assert not key.parent.exists() and outside.read_text() == "preserve"
         assert first != run_interactive(exe, env, True), "Reset did not generate a new identity"
-    print("Windows executable passed identity persistence, encrypted index, confirmed reset, and disabled transfers.")
+        session = run_dialog(exe, env, ["--session"], [
+            ("GitKeep passphrase:", PASSPHRASE),
+            ("gitkeep> ", "help"),
+            ("gitkeep> ", "files"),
+            ("gitkeep> ", "lock"),
+            ("gitkeep> ", "status"),
+            ("GitKeep passphrase:", PASSPHRASE),
+            ("gitkeep> ", "exit"),
+        ])
+        assert "GitKeep Terminal" in session
+        assert "No downloads recorded" in session
+        assert "Identity locked." in session
+        assert session.count("GitKeep passphrase:") == 2
+    print("Windows executable passed dedicated terminal session, identity persistence, encrypted index, confirmed reset, and disabled transfers.")
 
 
 if __name__ == "__main__":

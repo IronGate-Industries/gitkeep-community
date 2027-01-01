@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gitkeep-cli"
-version = "0.2.0"
+version = "0.3.0"
 description = "GitKeep terminal client foundation"
 requires-python = ">=3.10"
 dependencies = ["cryptography>=43", "bcrypt>=4.1,<6"]

@@ -1,6 +1,6 @@
 # GitKeep CLI
 
-GitKeep 0.2.0 is the first terminal-only client milestone. It works offline
+GitKeep 0.3.0 is the first terminal-only client milestone. It works offline
 and provides a persistent local cryptographic identity. There is no GUI,
 server connection, Git push/pull, or repository encryption yet.
 
@@ -8,7 +8,7 @@ server connection, Git push/pull, or repository encryption yet.
 
 Download the latest successful **GitKeep Windows x64** artifact from the
 [Actions page](https://github.com/IronGate-Industries/gitkeep-community/actions/workflows/windows-exe.yml).
-Extract the ZIP and run `gitkeep.exe` in an interactive terminal. No Python
+Extract the ZIP and double-click `gitkeep.exe` to open GitKeep's own native terminal window. No Python
 installation, administrator permissions or graphical UI are required.
 
 ```text
@@ -18,9 +18,17 @@ gitkeep.exe key fingerprint
 gitkeep.exe --help
 ```
 
-In Git Bash, if the native executable cannot access an interactive console,
-run `winpty ./gitkeep.exe`. Use the normal application permissions and
-do not run as administrator. The executable is an unsigned development build.
+The window runs GitKeep directly using the Windows terminal host, not
+Command Prompt, PowerShell, or a graphical toolkit. The `gitkeep>` prompt
+stays open until `exit`. Type `help` for commands, `files` to list downloads,
+`lock` to forget the unlocked key in memory, or `reset` to reset your local
+identity after confirmation. A session unlocks once, never caches your
+passphrase, and rechecks the encrypted key file before using the cached key.
+
+One-shot commands with arguments still work. `gitkeep.exe --new-window`
+explicitly opens a separate terminal; `gitkeep.exe --session` uses the
+current interactive terminal. Use normal application permissions (not
+administrator). The executable is an unsigned development build.
 
 ## Development install
 
@@ -38,7 +46,7 @@ No administrator installation is required.
 
 ## Commands
 
-- `gitkeep` / `gitkeep init` / `gitkeep status` — create the identity on first
+- `gitkeep.exe` opens the persistent terminal; `gitkeep init` / `gitkeep status` — create the identity on first
   use, or unlock the same key on subsequent launches, and show its fingerprint.
 - `gitkeep key fingerprint` — display the public key fingerprint.
 - `gitkeep key public` — print the public key, never the private key.

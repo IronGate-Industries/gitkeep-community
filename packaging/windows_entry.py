@@ -1,5 +1,5 @@
-"""PyInstaller entry point: actual console mode, no GUI."""
-from gitkeep_cli.cli import main
+"""PyInstaller entry point: standalone console window and one-shot CLI."""
+from gitkeep_cli.terminal import entry
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(entry())
