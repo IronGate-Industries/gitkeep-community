@@ -60,7 +60,12 @@ def run_dialog(exe, env, args, exchanges, code=0):
 
 
 def main():
-    exe = Path(sys.argv[1]).resolve()
+    launcher = Path(sys.argv[1]).resolve()
+    exe = launcher.parent / "runtime" / "gitkeep-console.exe"
+    assert exe.is_file(), "Console runtime is missing"
+    checked = subprocess.run([str(launcher), "--check"], timeout=60)
+    assert checked.returncode in (0, 2), "Windowless launcher check failed"
+    print("Windowless launcher check:", "supported terminal available" if checked.returncode == 0 else "no installed terminal on runner")
     with tempfile.TemporaryDirectory(prefix="gitkeep-tpm-exe-test-") as tmp:
         env = dict(os.environ, LOCALAPPDATA=tmp)
         def call(*args):

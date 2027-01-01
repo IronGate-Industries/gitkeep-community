@@ -1,6 +1,6 @@
 # GitKeep CLI
 
-GitKeep 0.4.0 is the first terminal-only client milestone. It works offline
+GitKeep 0.4.1 is the first terminal-only client milestone. It works offline
 and provides a persistent local cryptographic identity. There is no GUI,
 server connection, Git push/pull, or repository encryption yet.
 
@@ -8,27 +8,30 @@ server connection, Git push/pull, or repository encryption yet.
 
 Download the latest successful **GitKeep Windows x64** artifact from the
 [Actions page](https://github.com/IronGate-Industries/gitkeep-community/actions/workflows/windows-exe.yml).
-Extract the ZIP and double-click `gitkeep.exe` to open GitKeep's own native terminal window. No Python
-installation, administrator permissions or graphical UI are required.
+Extract the entire ZIP, including the `runtime/` folder, and double-click
+`gitkeep.exe`. The windowless launcher opens a genuine Mintty terminal
+(Git Bash or MSYS2 with winpty), or Windows Terminal, directly into GitKeep.
+It never starts cmd.exe, PowerShell or Bash, and never falls back to the
+old Command Prompt-style console window. No Python, administrator permissions,
+or graphical application toolkit is required. At least one supported terminal
+host must already be installed.
+
+Type commands at the `gitkeep>` prompt:
 
 ```text
-gitkeep.exe
-gitkeep.exe status
-gitkeep.exe key fingerprint
-gitkeep.exe --help
+status
+files
+key fingerprint
+tpm-status
+help
+exit
 ```
 
-The window runs GitKeep directly using the Windows terminal host, not
-Command Prompt, PowerShell, or a graphical toolkit. The `gitkeep>` prompt
-stays open until `exit`. Type `help` for commands, `files` to list downloads,
-`lock` to forget the unlocked key in memory, or `reset` to reset your local
-identity after confirmation. Every identity command unlocks automatically through the Windows TPM; the
-CLI does not cache your private key between commands.
-
-One-shot commands with arguments still work. `gitkeep.exe --new-window`
-explicitly opens a separate terminal; `gitkeep.exe --session` uses the
-current interactive terminal. Use normal application permissions (not
-administrator). The executable is an unsigned development build.
+If desired, a shortcut to `gitkeep.exe --windows-terminal` forces Windows
+Terminal, or `gitkeep.exe --mintty` forces Mintty. Keep the runtime folder
+next to the launcher. The provided `runtime/gitkeep-console.exe` is the
+internal console engine, not the application you should double-click.
+Do not run as administrator. The executable is an unsigned development build.
 
 ## Development install
 
@@ -59,7 +62,7 @@ No administrator installation is required.
 
 ## Local identity and security boundary
 
-GitKeep 0.4.0 uses the Windows Microsoft Platform Crypto Provider, which
+GitKeep 0.4.1 uses the Windows Microsoft Platform Crypto Provider, which
 uses the TPM's hardware-backed key storage. The RSA-4096 identity is encrypted
 with a random AES-256-GCM key, and that key is wrapped using a non-exportable,
 current-user TPM RSA-2048 protector with RSA-OAEP-SHA256. The application
