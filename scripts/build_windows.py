@@ -47,13 +47,15 @@ def main() -> None:
             raise RuntimeError("Not a Windows executable")
         stream.seek(struct.unpack_from("<I", dos, 60)[0])
         header = stream.read(24)
-        if header[:4] != b"PE\\0\\0" or struct.unpack_from("<H", header, 4)[0] != 0x8664:
+        if header[:4] != bytes.fromhex("50450000") or struct.unpack_from("<H", header, 4)[0] != 0x8664:
             raise RuntimeError("Not a Windows x64 PE executable")
         optional = stream.read(70)
         if struct.unpack_from("<H", optional, 0)[0] != 0x20B or struct.unpack_from("<H", optional, 68)[0] != 3:
             raise RuntimeError("Expected the Windows console subsystem")
+    with exe.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
     (dist / "SHA256SUMS.txt").write_text(
-        f"{hashlib.file_digest(exe.open('rb'), 'sha256').hexdigest()}  gitkeep.exe\n",
+        f"{digest}  gitkeep.exe\n",
         encoding="utf-8",
     )
     if (ROOT / "LICENSE").exists():
