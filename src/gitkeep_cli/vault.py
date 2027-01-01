@@ -264,7 +264,7 @@ def _verify_inside(root: Path, path: Path, directory: bool) -> None:
         raise Error("Reset path escaped GitKeep state; stopped.")
 
 
-def apply_reset(plan: ResetPlan) -> None:
+def apply_reset(plan: ResetPlan, *, after_downloads=None) -> str | None:
     """Must hold state_lock and have explicit interactive confirmation."""
     if plan_reset(plan.root) != plan:
         raise Error("GitKeep files changed during confirmation; reset cancelled.")
@@ -276,8 +276,10 @@ def apply_reset(plan: ResetPlan) -> None:
     for path in plan.directories:
         _verify_inside(plan.root, path, True)
         path.rmdir()
+    warning = after_downloads() if after_downloads is not None else None
     for path in plan.state_files:
         _verify_inside(plan.root, path, False)
         path.unlink()
     _node(plan.root, True)
     plan.root.rmdir()
+    return warning

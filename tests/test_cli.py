@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 
-from gitkeep_cli import cli, identity
+from gitkeep_cli import cli, identity, tpm, tpm_identity
+from fake_tpm import FakeTPM
 
 PASSWORD = b"fixture-test-passphrase-only"
 
@@ -61,27 +62,30 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"broken")
 
     def test_status_and_public_output(self):
-        with patch.object(identity, "data_dir", return_value=self.directory), patch.object(cli, "_passphrase", return_value=PASSWORD):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(cli.main(["status"]), 0)
-            self.assertIn("Identity: loaded", out.getvalue())
-            self.assertNotIn("PRIVATE KEY", out.getvalue())
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                self.assertEqual(cli.main(["key", "public"]), 0)
-            self.assertTrue(out.getvalue().startswith("ssh-rsa "))
-            self.assertNotIn("PRIVATE KEY", out.getvalue())
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "identity"
+            provider = FakeTPM()
+            with patch.object(identity, "data_dir", return_value=folder), patch.object(tpm_identity, "provider_factory", return_value=provider), patch.object(cli, "_passphrase", side_effect=AssertionError("must not prompt")):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["status"]), 0)
+                self.assertIn("Identity: created", out.getvalue())
+                self.assertNotIn("PRIVATE KEY", out.getvalue())
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["key", "public"]), 0)
+                self.assertTrue(out.getvalue().startswith("ssh-rsa "))
+                self.assertNotIn("PRIVATE KEY", out.getvalue())
 
     def test_unimplemented_transfers_no_side_effect(self):
         with patch.object(identity, "data_dir", side_effect=AssertionError("must not access identity")), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["push", "origin", "main"]), 2)
             self.assertEqual(cli.main(["pull", "origin", "main"]), 2)
 
-    def test_mismatched_passphrase_no_key(self):
+    def test_unavailable_tpm_no_key(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / "identity"
-            with patch.object(identity, "data_dir", return_value=folder), patch.object(cli, "_passphrase", side_effect=[PASSWORD, b"fixture-mismatch-passphrase"]), contextlib.redirect_stderr(io.StringIO()):
+            with patch.object(identity, "data_dir", return_value=folder), patch.object(tpm_identity, "provider_factory", side_effect=tpm.TPMError("TPM unavailable")), patch.object(cli, "_passphrase", side_effect=AssertionError("must not prompt")), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(cli.main([]), 1)
             self.assertFalse(folder.exists())
 

@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import hashlib
 from dataclasses import dataclass
-from pathlib import Path
 import sys
 import warnings
 
 from cryptography.exceptions import UnsupportedAlgorithm
-from cryptography.hazmat.primitives.asymmetric import rsa
 
-from . import __version__, identity, vault
+from . import __version__, identity, vault, tpm_identity
 
 
 def _passphrase(prompt: str) -> bytes:
@@ -41,6 +38,7 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="Create or unlock the persistent local identity.")
     sub.add_parser("status", help="Show current identity and its fingerprint.")
     sub.add_parser("files", help="Unlock and list the encrypted download index.")
+    sub.add_parser("tpm-status", help="Check the Windows hardware protector without modifying files.")
     sub.add_parser("reset", help="Forget the local identity and delete managed downloads after confirmation.")
     key = sub.add_parser("key", help="Inspect the local identity; never prints private material.")
     keysub = key.add_subparsers(dest="key_command", required=True)
@@ -55,34 +53,10 @@ def parser() -> argparse.ArgumentParser:
 
 @dataclass
 class Session:
-    """Only an unlocked key in process memory; never persists the passphrase."""
-    key: rsa.RSAPrivateKey | None = None
-    directory: Path | None = None
-    digest: bytes | None = None
+    """The command session retains no unlocked identity between commands."""
 
     def clear(self) -> None:
-        self.key = None
-        self.directory = None
-        self.digest = None
-
-    def cached(self, directory: Path):
-        if self.key is None or self.directory != directory:
-            self.clear()
-            return None
-        try:
-            digest = hashlib.sha256(identity._read_key(directory)).digest()
-        except (identity.IdentityError, OSError):
-            self.clear()
-            return None
-        if digest != self.digest:
-            self.clear()
-            return None
-        return self.key
-
-    def remember(self, directory: Path, key: rsa.RSAPrivateKey) -> None:
-        self.digest = hashlib.sha256(identity._read_key(directory)).digest()
-        self.directory = directory
-        self.key = key
+        pass
 
 
 def main(argv: list[str] | None = None, *, session: Session | None = None) -> int:
@@ -91,6 +65,14 @@ def main(argv: list[str] | None = None, *, session: Session | None = None) -> in
     if command in ("push", "pull"):
         print(f"gitkeep {command}: not implemented yet; no network activity performed.", file=sys.stderr)
         return 2
+    if command == "tpm-status":
+        try:
+            with tpm_identity.provider_factory():
+                print("Windows hardware TPM provider available. No keys or files changed.")
+            return 0
+        except (identity.IdentityError, OSError) as exc:
+            print(f"gitkeep: {exc}", file=sys.stderr)
+            return 1
     directory = identity.data_dir()
     try:
         with vault.state_lock(directory):
@@ -108,31 +90,18 @@ def main(argv: list[str] | None = None, *, session: Session | None = None) -> in
                 if input("Type RESET GITKEEP to confirm: ") != "RESET GITKEEP":
                     print("Reset cancelled; no GitKeep files were removed.")
                     return 1
-                vault.apply_reset(plan)
+                warning = vault.apply_reset(plan, after_downloads=lambda: tpm_identity.delete_protector(directory))
+                if warning:
+                    print(warning, file=sys.stderr)
                 if session is not None:
                     session.clear()
                 print("GitKeep reset completed. Run gitkeep again to create a new identity.")
                 return 0
-            cached_key = session.cached(directory) if session is not None else None
-            if cached_key is not None:
-                key = cached_key
-                created = False
-            elif identity.exists(directory):
-                key = identity.load(directory, _passphrase("GitKeep passphrase: "))
-                created = False
-            else:
-                if identity.inspect_directory(directory):
-                    raise identity.IdentityError("Identity directory exists but key is missing. Restore it from your backup; not generating a replacement.")
-                print("First launch: creating your local RSA-4096 identity.", file=sys.stderr)
-                password = _passphrase("Choose a strong passphrase (at least 12 characters): ")
-                if len(password.decode("utf-8")) < 12:
-                    raise identity.IdentityError("Use a strong passphrase of at least 12 characters.")
-                if password != _passphrase("Confirm passphrase: "):
-                    raise identity.IdentityError("Passphrases did not match; no key was created.")
-                key, created = identity.create(directory, password)
+            def migration_passphrase():
+                print("One-time migration: unlocking the old passphrase-protected identity.", file=sys.stderr)
+                return _passphrase("Old GitKeep passphrase: ")
+            key, key_state = tpm_identity.open_identity(directory, migration_passphrase)
             entries = vault.open_or_create(directory, key)
-            if session is not None:
-                session.remember(directory, key)
             if command == "files":
                 if entries:
                     for path in entries:
@@ -148,8 +117,8 @@ def main(argv: list[str] | None = None, *, session: Session | None = None) -> in
                     print("Identity verified:", identity.fingerprint(key))
             else:
                 print(f"GitKeep {__version__}")
-                print("Identity:", "created" if created else "loaded")
-                print("Key type: RSA-4096 (encrypted locally)")
+                print("Identity:", key_state)
+                print("Key type: RSA-4096 (Windows TPM protected)")
                 print("Fingerprint:", identity.fingerprint(key))
                 print("Storage:", directory)
                 print("Downloads recorded:", len(entries))

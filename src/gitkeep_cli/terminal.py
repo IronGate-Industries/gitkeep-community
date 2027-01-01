@@ -89,7 +89,7 @@ def interactive() -> int:
                 break
             if args == ["lock"]:
                 state.clear()
-                print("Identity locked.")
+                print("Identity cleared from session; device unlock is automatic.")
                 continue
             if args == ["help"]:
                 cli.parser().print_help()

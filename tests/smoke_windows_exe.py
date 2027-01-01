@@ -59,61 +59,65 @@ def run_dialog(exe, env, args, exchanges, code=0):
         proc.close(force=True)
 
 
-def run_interactive(exe, env, first):
-    exchanges = [("Choose a strong passphrase", PASSPHRASE), ("Confirm passphrase", PASSPHRASE)] if first else [("GitKeep passphrase:", PASSPHRASE)]
-    if first:
-        exchanges.append(("gitkeep> ", "exit"))
-    transcript = run_dialog(exe, env, [] if first else ["status"], exchanges)
-    assert ("Identity: created" if first else "Identity: loaded") in transcript
-    fingerprint = re.search(r"Fingerprint: (SHA256:[A-Za-z0-9+/]+)", transcript)
-    assert fingerprint, "Fingerprint missing"
-    return fingerprint.group(1)
-
-
 def main():
     exe = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory(prefix="gitkeep-exe-test-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="gitkeep-tpm-exe-test-") as tmp:
         env = dict(os.environ, LOCALAPPDATA=tmp)
+        def call(*args):
+            return subprocess.run([str(exe), *args], env=env, capture_output=True, text=True, timeout=90)
         for args, code in [(("--help",), 0), (("--version",), 0), (("push",), 2), (("pull",), 2)]:
-            result = subprocess.run([str(exe), *args], env=env, capture_output=True, text=True, timeout=60)
+            result = call(*args)
             assert result.returncode == code, (args, result.returncode, result.stderr)
         key = Path(tmp) / "GitKeep" / "identity.key"
         assert not key.exists(), "Help and transfers must not create an identity"
-        first = run_interactive(exe, env, True)
-        saved = key.read_bytes()
-        assert saved.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
-        assert first == run_interactive(exe, env, False), "Key changed across launches"
-        assert key.read_bytes() == saved, "Key file was replaced"
-        index = key.parent / "downloads.gki"
-        encrypted = index.read_bytes()
-        assert encrypted.startswith(b"GITKEEP-INDEX\x01")
-        assert b'"files"' not in encrypted
-        assert "No downloads recorded" in run_dialog(exe, env, ["files"], [("GitKeep passphrase:", PASSPHRASE)])
-        download = key.parent / "downloads" / "project" / "fixture.txt"
-        download.parent.mkdir()
-        download.write_text("managed fixture")
-        outside = Path(tmp) / "unrelated.txt"
-        outside.write_text("preserve")
-        run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "no")], code=1)
-        assert key.exists() and download.exists() and index.exists()
-        result = run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "RESET GITKEEP")])
-        assert "reset completed" in result
-        assert not key.parent.exists() and outside.read_text() == "preserve"
-        assert first != run_interactive(exe, env, True), "Reset did not generate a new identity"
-        session = run_dialog(exe, env, ["--session"], [
-            ("GitKeep passphrase:", PASSPHRASE),
-            ("gitkeep> ", "help"),
-            ("gitkeep> ", "files"),
-            ("gitkeep> ", "lock"),
-            ("gitkeep> ", "status"),
-            ("GitKeep passphrase:", PASSPHRASE),
-            ("gitkeep> ", "exit"),
-        ])
-        assert "GitKeep Terminal" in session
-        assert "No downloads recorded" in session
-        assert "Identity locked." in session
-        assert session.count("GitKeep passphrase:") == 2
-    print("Windows executable passed dedicated terminal session, identity persistence, encrypted index, confirmed reset, and disabled transfers.")
+        availability = call("tpm-status")
+        assert availability.returncode in (0, 1), availability.stderr
+        first = call("status")  # No passphrase or interactive stdin needed.
+        if first.returncode != 0:
+            # A runner may have no usable hardware TPM. This is a valid fail-closed
+            # outcome, not a claim of physical hardware validation. Do not allow
+            # other failures (e.g. unexpected exceptions) to pass silently.
+            known = ("0x80090030", "0x80090029", "0x80090013", "0x8028400F",
+                     "0x80284008", "0x80284010", "0x80290401",
+                     "not hardware-backed", "provider unavailable")
+            assert first.returncode == 1 and any(code.lower() in first.stderr.lower() for code in known), first.stderr
+            assert not key.exists(), "Absent TPM must not create an identity"
+            assert "passphrase:" not in first.stdout.lower() + first.stderr.lower()
+            session = run_dialog(exe, env, ["--session"], [("gitkeep> ", "help"), ("gitkeep> ", "exit")])
+            assert "GitKeep Terminal" in session
+            print("Windows TPM unavailable on this runner; executable fail-closed behavior passed. Physical TPM roundtrip not tested.")
+            return
+        assert availability.returncode == 0, availability.stderr
+        assert "Identity: created" in first.stdout and "TPM protected" in first.stdout
+        assert "GitKeep passphrase:" not in first.stdout + first.stderr
+        fingerprint = re.search(r"Fingerprint: (SHA256:[A-Za-z0-9+/]+)", first.stdout).group(1)
+        try:
+            saved = key.read_bytes()
+            assert saved.startswith(b"GITKEEP-TPM-ID\x01")
+            second = call("status")
+            assert second.returncode == 0 and "Identity: loaded" in second.stdout
+            assert fingerprint in second.stdout and key.read_bytes() == saved
+            index = key.parent / "downloads.gki"
+            assert index.read_bytes().startswith(b"GITKEEP-INDEX\x01")
+            assert "No downloads recorded" in call("files").stdout
+            session = run_dialog(exe, env, ["--session"], [("gitkeep> ", "files"), ("gitkeep> ", "lock"), ("gitkeep> ", "status"), ("gitkeep> ", "exit")])
+            assert "GitKeep Terminal" in session and "No downloads recorded" in session
+            assert "passphrase:" not in session.lower()
+            download = key.parent / "downloads" / "fixture.txt"
+            download.write_text("managed fixture")
+            outside = Path(tmp) / "unrelated.txt"
+            outside.write_text("preserve")
+            run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "no")], code=1)
+            assert download.exists() and key.exists()
+            result = run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "RESET GITKEEP")])
+            assert "reset completed" in result and not key.parent.exists()
+            assert outside.read_text() == "preserve"
+        finally:
+            # If a smoke test failed after actual hardware initialization, remove
+            # only the dedicated fixture identity and its uniquely named TPM key.
+            if key.exists():
+                run_dialog(exe, env, ["reset"], [("Type RESET GITKEEP to confirm:", "RESET GITKEEP")])
+        print("Windows TPM hardware roundtrip passed: no-passphrase initialization, reopening, encrypted index and reset.")
 
 
 if __name__ == "__main__":

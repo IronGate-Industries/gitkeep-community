@@ -1,6 +1,6 @@
 # GitKeep CLI
 
-GitKeep 0.3.0 is the first terminal-only client milestone. It works offline
+GitKeep 0.4.0 is the first terminal-only client milestone. It works offline
 and provides a persistent local cryptographic identity. There is no GUI,
 server connection, Git push/pull, or repository encryption yet.
 
@@ -22,8 +22,8 @@ The window runs GitKeep directly using the Windows terminal host, not
 Command Prompt, PowerShell, or a graphical toolkit. The `gitkeep>` prompt
 stays open until `exit`. Type `help` for commands, `files` to list downloads,
 `lock` to forget the unlocked key in memory, or `reset` to reset your local
-identity after confirmation. A session unlocks once, never caches your
-passphrase, and rechecks the encrypted key file before using the cached key.
+identity after confirmation. Every identity command unlocks automatically through the Windows TPM; the
+CLI does not cache your private key between commands.
 
 One-shot commands with arguments still work. `gitkeep.exe --new-window`
 explicitly opens a separate terminal; `gitkeep.exe --session` uses the
@@ -51,6 +51,7 @@ No administrator installation is required.
 - `gitkeep key fingerprint` — display the public key fingerprint.
 - `gitkeep key public` — print the public key, never the private key.
 - `gitkeep key verify` — validate the encrypted identity.
+- `gitkeep tpm-status` — check the Windows hardware provider without creating a key.
 - `gitkeep files` — unlock and list recorded download paths.
 - `gitkeep reset` — forgotten-passphrase reset, after typing an exact confirmation; permanently removes managed downloads and the old key.
 - `gitkeep push`, `gitkeep pull` — return a nonzero status; no transfers.
@@ -58,23 +59,31 @@ No administrator installation is required.
 
 ## Local identity and security boundary
 
-The CLI generates an RSA-4096 private/public pair using the operating
-system's cryptographic randomness via the cryptography library. On first
-use, enter and confirm a strong passphrase; it is never echoed, stored or
-sent anywhere. The private key is saved in standard passphrase-encrypted
-OpenSSH format with bcrypt KDF (64 rounds), not a custom cryptographic
-format. Each identity command unlocks and validates it locally. Only the
-public key and SHA-256 public fingerprint can be printed.
+GitKeep 0.4.0 uses the Windows Microsoft Platform Crypto Provider, which
+uses the TPM's hardware-backed key storage. The RSA-4096 identity is encrypted
+with a random AES-256-GCM key, and that key is wrapped using a non-exportable,
+current-user TPM RSA-2048 protector with RSA-OAEP-SHA256. The application
+private key is not itself a resident TPM key. It is unwrapped only in memory;
+the AES key and RSA private key are never stored unencrypted on disk. There is
+no passphrase for new identities and no serial-number, DPAPI or software
+fallback. A usable Windows TPM 2.0 with the required provider operations is
+required; on machines without one, GitKeep refuses to initialize. Linux/macOS
+hardware key support is not implemented.
 
-Key storage is outside your repositories: Windows
-`%LOCALAPPDATA%/GitKeep/identity.key`, Linux
-`${XDG_DATA_HOME:-~/.local/share}/gitkeep/identity.key`, macOS
-`~/Library/Application Support/GitKeep/identity.key`. POSIX directories
-and files require owner-only permissions; Windows uses the user-profile
-directory's inherited access controls and the passphrase. A missing or
-damaged identity should be restored from a secure offline backup if one
-exists. An invalid existing key is never overwritten automatically.
-Back up the encrypted key securely and preserve its passphrase separately.
+On first launch with an old passphrase-protected GitKeep identity, the app
+asks for the old passphrase one last time and verifies the TPM wrap before
+atomically replacing the identity. The RSA public fingerprint and encrypted
+download index stay the same. If migration fails the old identity remains
+untouched; if the old passphrase is lost, use the explicitly confirmed reset.
+
+The envelope is stored outside repos at Windows
+`%LOCALAPPDATA%/GitKeep/identity.key`. Copying just the file to another device
+or reinstalling/resetting the TPM does not transfer the protector. Motherboard
+or TPM replacement can make the identity and encrypted index unrecoverable.
+The TPM is not an account-login or authorization boundary against software
+already running as your Windows user. Do not use this prototype for sensitive
+production data; physical-device testing and an independent security review
+are still needed.
 
 RSA will be useful for wrapping per-repository symmetric keys in future
 versions. RSA is not intended to encrypt arbitrary repository data directly.
@@ -90,10 +99,11 @@ AES-256-GCM key wrapped to the local RSA-4096 identity using RSA-OAEP-SHA256.
 The paths are not stored in plaintext in the index. It is empty until future
 download support records files in GitKeep's dedicated `downloads/` directory.
 
-If you forget your passphrase, run `gitkeep reset` and type
+If you lose access to the TPM or forget a legacy passphrase, run `gitkeep reset` and type
 `RESET GITKEEP` only after reading the warning. Reset does not require the
 old passphrase: it deletes the exact enumerated contents of GitKeep's managed
-downloads folder, the encrypted index and identity. It will not follow
+downloads folder, the encrypted index and identity, and attempts to delete only
+its named TPM protector. It never clears or resets the system TPM. It will not follow
 symlinks or junctions, or delete unrelated files. The next launch creates
 a new identity. Reset is not secure erasure of storage media, and files
 copied elsewhere are not removed. There is no key recovery or repository

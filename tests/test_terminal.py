@@ -17,7 +17,7 @@ class TerminalTests(unittest.TestCase):
             self.assertEqual(terminal.interactive(), 0)
         self.assertEqual([args for args, _ in calls], [["status"], ["files"], ["push", "origin", "main"]])
         self.assertIs(calls[0][1], calls[1][1])
-        self.assertIn("Identity locked.", out.getvalue())
+        self.assertIn("Identity cleared from session", out.getvalue())
 
     def test_default_launch_selects_session_and_argument_mode(self):
         with patch.object(terminal, "interactive", return_value=0) as interactive, patch.object(terminal.sys, "platform", "linux"), patch.object(cli, "main", return_value=2) as command:
