@@ -4,9 +4,27 @@ GitKeep 0.1.0 is the first terminal-only client milestone. It works offline
 and provides a persistent local cryptographic identity. There is no GUI,
 server connection, Git push/pull, or repository encryption yet.
 
-## Install
+## Windows executable
 
-Requires Python 3.10+ and an interactive terminal. From this repository:
+Download the latest successful **GitKeep Windows x64** artifact from the
+[Actions page](https://github.com/IronGate-Industries/gitkeep-community/actions/workflows/windows-exe.yml).
+Extract the ZIP and run `gitkeep.exe` in an interactive terminal. No Python
+installation, administrator permissions or graphical UI are required.
+
+```text
+gitkeep.exe
+gitkeep.exe status
+gitkeep.exe key fingerprint
+gitkeep.exe --help
+```
+
+In Git Bash, if the native executable cannot access an interactive console,
+run `winpty ./gitkeep.exe`. Use the normal application permissions and
+do not run as administrator. The executable is an unsigned development build.
+
+## Development install
+
+Python 3.10+ is required only for running or building the source. From this repository:
 
 ```sh
 python -m pip install --user .
