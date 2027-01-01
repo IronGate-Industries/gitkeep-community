@@ -17,8 +17,21 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
     steps:
-      - uses: actions/checkout@v4
+      - name: Clone exact source (supports SHA-256 repositories)
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        shell: pwsh
+        run: |
+          gh repo clone "$env:GITHUB_REPOSITORY" source -- --depth 1 --single-branch --no-tags --branch "$env:GITHUB_REF_NAME"
+          if ($LASTEXITCODE -ne 0) { throw "Git clone failed" }
+          $actual = git -C source rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual.Trim() -ne $env:GITHUB_SHA) { throw "Source commit mismatch" }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -34,6 +47,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: GitKeep-Windows-x64
-          path: dist/
+          path: source/dist/
           if-no-files-found: error
           retention-days: 30
