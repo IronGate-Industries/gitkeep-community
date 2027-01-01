@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gitkeep-cli"
+version = "0.1.0"
+description = "GitKeep terminal client foundation"
+requires-python = ">=3.10"
+dependencies = ["cryptography>=43", "bcrypt>=4.1,<6"]
+
+[project.scripts]
+gitkeep = "gitkeep_cli.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
